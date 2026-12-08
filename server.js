@@ -852,12 +852,19 @@ app.get('/api/admin/tutors', admin, async (req, res) => {
   try {
     const r = await pool.query(`
       SELECT u.id,u.name,u.email,u.status,u.subjects,u.schools,u.teaching,u.province,u.district,u.last_login AS "lastLogin",
+        u.photo,u.bio,u.gender,
         (SELECT COUNT(*) FROM rise_assessments a WHERE a.created_by=u.id)::int AS assessments,
         (SELECT COUNT(*) FROM rise_submissions s JOIN rise_assessments a ON a.id=s.assessment_id
-          WHERE a.created_by=u.id AND s.mark IS NOT NULL)::int AS marked
+          WHERE a.created_by=u.id AND s.mark IS NOT NULL)::int AS marked,
+        (SELECT COUNT(*) FROM rise_users l
+          WHERE l.role='learner' AND l.status='approved'
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements(u.teaching) e
+                        WHERE lower(trim(e->>'school'))=lower(trim(COALESCE(l.school,'')))
+                          AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e->'subjects') sj
+                                      WHERE sj = ANY(l.subjects))))::int AS learners
       FROM rise_users u WHERE u.role='tutor'
       ORDER BY CASE u.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, u.name`);
-    res.json({ tutors: r.rows });
+    res.json({ tutors: r.rows, canDecide: await canDecideApps(req.user) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -881,6 +888,29 @@ app.patch('/api/admin/tutors/:id/password', secretAdminOnly, async (req, res) =>
     if (pw.length < 6) return res.status(400).json({ error: 'Password must be 6+ characters' });
     const r = await pool.query("UPDATE rise_users SET password_hash=$1 WHERE id=$2 AND role='tutor'", [await bcrypt.hash(pw, 12), req.params.id]);
     if (!r.rowCount) return res.status(404).json({ error: 'Tutor not found.' });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Change a tutor's province, district and schools WITH the subjects taught at each school. SECRET ADMIN ONLY.
+// Body: { province, district, teaching: [{ school, subjects: [] }] }
+app.patch('/api/admin/tutors/:id/schools', secretAdminOnly, async (req, res) => {
+  try {
+    const t = await pool.query("SELECT id,province,district FROM rise_users WHERE id=$1 AND role='tutor'", [req.params.id]);
+    if (!t.rowCount) return res.status(404).json({ error: 'Tutor not found.' });
+    const province = PROVINCES.find(p => p.toLowerCase() === String(req.body.province || '').toLowerCase()) || t.rows[0].province;
+    const district = String(req.body.district || t.rows[0].district || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const teaching = cleanTeaching(req.body.teaching);
+    if (!teaching.length) return res.status(400).json({ error: 'Enter at least one school.' });
+    const bare = teaching.find(x => !x.subjects.length);
+    if (bare) return res.status(400).json({ error: 'Choose at least one valid subject for ' + bare.school + '.' });
+    const schools = teachingSchools(teaching);
+    const subjects = teachingSubjects(teaching);
+    const tj = JSON.stringify(teaching);
+    await pool.query('UPDATE rise_users SET province=$2,district=$3,schools=$4,teaching=$5::jsonb,subjects=$6 WHERE id=$1', [t.rows[0].id, province, district, schools, tj, subjects]);
+    await pool.query("UPDATE rise_applications SET province=$2,district=$3,schools=$4,teaching=$5::jsonb,subjects=$6 WHERE user_id=$1 AND type='tutor'", [t.rows[0].id, province, district, schools, tj, subjects]);
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
