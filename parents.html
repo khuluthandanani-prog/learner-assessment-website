@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Registered Parents | RISE COLLECTIVE</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="tiles.css"></head><body>
+<header class="top"><div class="brand"><span class="logo"></span><div>RISE COLLECTIVE<small>REGISTERED PARENTS</small></div></div><div>👤 <span id="who"></span> <button class="btn sm" onclick="logout()">Logout</button></div></header><main>
+<a class="back" href="lecturer.html">← Home</a><h2>Registered Parents</h2>
+<p class="m">These are the parents who have created a parent login. A parent can only register after you verify their selfie on the Applications page. <b>Remove login</b> deletes the parent's login so that the parent can register again, for example when the password is forgotten.</p>
+<p><b id="cnt"></b></p>
+<label>Search: <input id="q" placeholder="Parent, learner, student number or school" oninput="draw()" style="min-width:260px"></label>
+<div id="list"></div>
+</main>
+<script src="app.js"></script><script>
+const u=guard('admin');if(u&&u.role!=='admin')location.href='lecturer.html';
+let P=[];
+
+async function render(){
+ try{const d=await api('/admin/parents');P=d.parents;draw()}
+ catch(e){$('#list').innerHTML='<div class="card"><b>Unable to load.</b><p>'+esc(e.message)+'</p></div>'}
+}
+
+function draw(){
+ const q=($('#q').value||'').trim().toLowerCase();
+ const L=P.filter(p=>!q||[p.name,p.learnerName,p.studentNumber,p.school,p.cell].some(x=>String(x||'').toLowerCase().includes(q)));
+ $('#cnt').textContent=P.length+' registered parent'+(P.length===1?'':'s')+(q?' ('+L.length+' shown)':'');
+ $('#list').innerHTML=L.length?`<div class="card"><div class="table"><table><tr><th>Parent</th><th>Cell</th><th>Learner</th><th>Student no.</th><th>Grade</th><th>School</th><th>Selfie check</th><th>Account</th><th>Last login</th><th>Actions</th></tr>${L.map(p=>{
+  const ps=p.parentStatus||'pending';
+  return `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.cell||'—')}</td><td>${esc(p.learnerName)}</td><td>${esc(p.studentNumber||'—')}</td><td>${esc(p.grade||'—')}</td><td>${esc(p.school||'—')}</td><td><span class="tag ${ps==='verified'?'ok':ps==='rejected'?'bad':'warn'}">${esc(ps)}</span></td><td><span class="tag ${p.status==='approved'?'ok':p.status==='pending'?'warn':'bad'}">${esc(p.status)}</span></td><td>${fmt(p.lastLogin)}</td><td><button class="btn sm ghost" onclick="removeLogin('${p.learnerId}','${esc(p.name).replace(/'/g,'')}')">Remove login</button></td></tr>`}).join('')}</table></div></div>`
+  :'<p class="m">'+(P.length?'No parent matches your search.':'No parents have registered yet.')+'</p>';
+}
+
+async function removeLogin(learnerId,name){
+ if(!confirm('Remove the login of '+name+'? The parent will have to register again.'))return;
+ try{await api('/admin/users/'+learnerId+'/parent',{method:'DELETE'});render()}catch(e){alert(e.message)}
+}
+render();
+</script></body></html>
