@@ -599,9 +599,8 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(403).json({ error: 'Your account has been blocked.' });
 
     await pool.query('UPDATE rise_users SET last_login=NOW() WHERE id=$1', [who.id]);
-    // parent:true is what the pages (app.js) look for to show the view-only banner
     if (isParent)
-      return res.json({ user: { id: who.id, name: who.name, email: '', role: 'learner', isParent: true, parent: true, studentNumber: u.student_number } });
+      return res.json({ user: { id: who.id, name: who.name, email: '', role: 'learner', isParent: true, studentNumber: u.student_number } });
     res.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role } });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -625,30 +624,6 @@ app.get('/api/subjects', anyUser, async (req, res) => {
     res.json({
       subjects: mine.map(s => ({ name: s, notes: (cnt[s] && cnt[s].note) || 0, videos: (cnt[s] && cnt[s].video) || 0 }))
     });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// The tutors who teach ONE subject at the learner's school (shown top right when a learner or parent opens the subject).
-// Returns their name, picture and description. Staff get an empty list.
-app.get('/api/subject-tutors', anyUser, async (req, res) => {
-  try {
-    const sub = String(req.query.subject || '');
-    if (!SUBJECTS.includes(sub)) return res.status(400).json({ error: 'Unknown subject.' });
-    if (isStaffRole(req.user.role)) return res.json({ tutors: [] });
-    if (!canSee(req.user, sub)) return res.status(403).json({ error: 'You are not registered for this subject.' });
-    const r = await pool.query(
-      `SELECT t.id,t.name,t.photo,t.bio
-       FROM rise_users t
-       WHERE t.role='tutor' AND t.status='approved'
-         AND EXISTS (SELECT 1 FROM jsonb_array_elements(t.teaching) e
-                     WHERE lower(trim(e->>'school'))=lower(trim(COALESCE($1::text,'')))
-                       AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e->'subjects') sj
-                                   WHERE lower(trim(sj))=lower(trim($2::text))))
-       ORDER BY t.name LIMIT 6`,
-      [req.user.school || '', sub]);
-    res.json({ tutors: r.rows.map(t => ({ id: t.id, name: t.name, photo: t.photo || null, bio: t.bio || '', subject: sub })) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -852,29 +827,29 @@ app.patch('/api/admin/users/:id/subjects', admin, async (req, res) => {
   }
 });
 
-// Registered parents (parents who have created a login), for the Registered Parents square (ADMIN ONLY)
-app.get('/api/admin/parents', adminOnly, async (req, res) => {
-  try {
-    const r = await pool.query(
-      `SELECT p.id,p.name,p.status,p.last_login AS "lastLogin",
-              l.id AS "learnerId",l.name AS "learnerName",l.student_number AS "studentNumber",l.grade,l.school,
-              a.cell,a.parent_status AS "parentStatus"
-       FROM rise_users p
-       JOIN rise_users l ON l.id=p.learner_id
-       LEFT JOIN rise_applications a ON a.user_id=l.id AND a.type='learner'
-       WHERE p.role='parent'
-       ORDER BY p.name`);
-    res.json({ parents: r.rows });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
 // Remove the parent login of a learner (for example when the parent forgot the password). The parent can then register again.
 app.delete('/api/admin/users/:id/parent', admin, async (req, res) => {
   try {
     await pool.query("DELETE FROM rise_users WHERE role='parent' AND learner_id=$1", [req.params.id]);
     res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Registered parents (admin only): used by the Registered Parents page
+app.get('/api/admin/parents', adminOnly, async (req, res) => {
+  try {
+    const r = await pool.query(`
+      SELECT p.id, p.name, p.status, p.last_login AS "lastLogin",
+             l.id AS "learnerId", l.name AS "learnerName", l.student_number AS "studentNumber", l.grade, l.school,
+             a.cell, a.parent_status AS "parentStatus"
+      FROM rise_users p
+      JOIN rise_users l ON l.id=p.learner_id
+      LEFT JOIN rise_applications a ON a.user_id=l.id AND a.type='learner'
+      WHERE p.role='parent'
+      ORDER BY p.name`);
+    res.json({ parents: r.rows });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -895,19 +870,12 @@ app.get('/api/admin/tutors', admin, async (req, res) => {
   try {
     const r = await pool.query(`
       SELECT u.id,u.name,u.email,u.status,u.subjects,u.schools,u.teaching,u.province,u.district,u.last_login AS "lastLogin",
-        u.photo,u.bio,u.gender,
         (SELECT COUNT(*) FROM rise_assessments a WHERE a.created_by=u.id)::int AS assessments,
         (SELECT COUNT(*) FROM rise_submissions s JOIN rise_assessments a ON a.id=s.assessment_id
-          WHERE a.created_by=u.id AND s.mark IS NOT NULL)::int AS marked,
-        (SELECT COUNT(*) FROM rise_users l
-          WHERE l.role='learner' AND l.status='approved'
-            AND EXISTS (SELECT 1 FROM jsonb_array_elements(u.teaching) e
-                        WHERE lower(trim(e->>'school'))=lower(trim(COALESCE(l.school,'')))
-                          AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(e->'subjects') sj
-                                      WHERE sj = ANY(l.subjects))))::int AS learners
+          WHERE a.created_by=u.id AND s.mark IS NOT NULL)::int AS marked
       FROM rise_users u WHERE u.role='tutor'
       ORDER BY CASE u.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, u.name`);
-    res.json({ tutors: r.rows, canDecide: await canDecideApps(req.user) });
+    res.json({ tutors: r.rows });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -924,36 +892,13 @@ app.patch('/api/admin/tutors/:id', admin, async (req, res) => {
   }
 });
 
-// Reset a junior tutor's password. SECRET ADMIN ONLY. Give the tutor the new password in person or by phone.
-app.patch('/api/admin/tutors/:id/password', secretAdminOnly, async (req, res) => {
+// Reset a junior tutor's password (admins and lecturers). Give the tutor the new password in person or by phone.
+app.patch('/api/admin/tutors/:id/password', admin, async (req, res) => {
   try {
     const pw = String(req.body.password || '');
     if (pw.length < 6) return res.status(400).json({ error: 'Password must be 6+ characters' });
     const r = await pool.query("UPDATE rise_users SET password_hash=$1 WHERE id=$2 AND role='tutor'", [await bcrypt.hash(pw, 12), req.params.id]);
     if (!r.rowCount) return res.status(404).json({ error: 'Tutor not found.' });
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Change a tutor's province, district and schools WITH the subjects taught at each school. SECRET ADMIN ONLY.
-// Body: { province, district, teaching: [{ school, subjects: [] }] }
-app.patch('/api/admin/tutors/:id/schools', secretAdminOnly, async (req, res) => {
-  try {
-    const t = await pool.query("SELECT id,province,district FROM rise_users WHERE id=$1 AND role='tutor'", [req.params.id]);
-    if (!t.rowCount) return res.status(404).json({ error: 'Tutor not found.' });
-    const province = PROVINCES.find(p => p.toLowerCase() === String(req.body.province || '').toLowerCase()) || t.rows[0].province;
-    const district = String(req.body.district || t.rows[0].district || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-    const teaching = cleanTeaching(req.body.teaching);
-    if (!teaching.length) return res.status(400).json({ error: 'Enter at least one school.' });
-    const bare = teaching.find(x => !x.subjects.length);
-    if (bare) return res.status(400).json({ error: 'Choose at least one valid subject for ' + bare.school + '.' });
-    const schools = teachingSchools(teaching);
-    const subjects = teachingSubjects(teaching);
-    const tj = JSON.stringify(teaching);
-    await pool.query('UPDATE rise_users SET province=$2,district=$3,schools=$4,teaching=$5::jsonb,subjects=$6 WHERE id=$1', [t.rows[0].id, province, district, schools, tj, subjects]);
-    await pool.query("UPDATE rise_applications SET province=$2,district=$3,schools=$4,teaching=$5::jsonb,subjects=$6 WHERE user_id=$1 AND type='tutor'", [t.rows[0].id, province, district, schools, tj, subjects]);
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -1951,18 +1896,6 @@ app.patch('/api/admin/applications/:id', secretAdminOnly, async (req, res) => {
     if (action === 'resend') {
       return res.status(400).json({ error: 'WhatsApp messages are switched off.' });
     }
-    if (action === 'resetPassword') {
-      // Secret admin only (this whole handler is secretAdminOnly). Sets a new password for a registered tutor.
-      if (a.type !== 'tutor') return res.status(400).json({ error: 'Only tutor passwords can be reset here.' });
-      if (!a.user_id) return res.status(409).json({ error: 'This tutor has not registered yet, so there is no password to reset.' });
-      const pw = String(req.body.password || '');
-      if (pw.length < 6) return res.status(400).json({ error: 'The password must be at least 6 characters.' });
-      const r = await pool.query(
-        "UPDATE rise_users SET password_hash=$1 WHERE id=$2 AND role='tutor'",
-        [await bcrypt.hash(pw, 12), a.user_id]);
-      if (!r.rowCount) return res.status(404).json({ error: 'Tutor account not found.' });
-      return res.json({ ok: true });
-    }
     if (action === 'edit') {
       // "Edit all details": only the fields that were sent are changed. Each one is checked first.
       // Learners: name, grade, parentName, cell, saId, province, district, school, subjects.
@@ -2387,8 +2320,8 @@ app.patch('/api/profile/me', staff, async (req, res) => {
   }
 });
 
-// Start-up. The parent sign-off routes (signoff.js) and the weekly timetable routes (timetable.js),
-// both in the same folder, are added once the tables exist, and the catch-all route goes LAST
+// Start-up. The parent sign-off routes (signoff.js), the weekly timetable routes (timetable.js) and the RCL routes (rcl.js),
+// all in the same folder, are added once the tables exist, and the catch-all route goes LAST
 // so it cannot hide any /api route.
 init()
   .then(() => ensureComp())
@@ -2397,6 +2330,7 @@ init()
   .then(() => {
     require('./signoff')({ app, pool, anyUser, admin, id });
     require('./timetable')({ app, pool, anyUser, secretAdminOnly, canDecideApps, id });
+    require('./rcl')({ app, pool, id });
     app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
   })
   .then(() => autoAcceptLearners())
