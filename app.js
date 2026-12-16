@@ -38,6 +38,8 @@ function addLinksInner(){
  if(onLec&&mgr)addTile('tutorsLink','tutors.html','👥','Tutoring Teachers','Registered tutoring teachers');
  // Admins and lecturers: learner and tutor applications, red count when some are waiting
  if(onLec&&mgr){const a=addTile('appLink','applications.html','📨','Applications','Learner and tutor applications');if(a)api('/admin/applications').then(d=>{const n=d.applications.filter(x=>x.status==='pending').length;if(n>0){const c=$('.count',a);c.textContent=n;c.hidden=false}}).catch(()=>{})}
+ // Admin only: registered parents (parents who have created a login), with their number on the square
+ if(onLec&&u.role==='admin'){const a=addTile('parentsLink','parents.html','👪','Registered Parents','Parents who have logins');if(a)api('/admin/parents').then(d=>{const n=d.parents.length;if(n>0){const c=$('.count',a);c.textContent=n;c.hidden=false}}).catch(()=>{})}
  // Admin only: video day pass requests
  if(onLec&&u.role==='admin')addTile('passLink','passes.html','💳','Day Passes','Video day pass requests');
  // Admin only: sharing report, with a red count when someone is flagged
