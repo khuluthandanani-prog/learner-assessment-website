@@ -1,0 +1,68 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RCL | RISE COLLECTIVE</title><link rel="stylesheet" href="style.css">
+<style>
+#chat{height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.msg{max-width:85%;align-self:flex-start;background:#eef0f6;color:#111;border-radius:12px;padding:8px 12px;overflow-wrap:anywhere}
+.msg.mine{align-self:flex-end;background:#dbe6ff}
+.msg small{display:block;color:#555}
+.msg p{margin:4px 0 0;white-space:pre-wrap}
+#f textarea{width:100%;box-sizing:border-box}
+</style></head><body>
+<header class="top"><div class="brand"><span class="logo"></span><div>RISE COLLECTIVE<small>RCL</small></div></div><div>👤 <span id="who"></span> <button class="btn sm" onclick="logout()">Logout</button></div></header><main>
+<a class="back" id="home" href="learner.html">← Home</a><h2>RCL messages</h2>
+<p class="m">Everyone in the RCL and all admins can read what is written here.</p>
+<p id="err" role="alert"></p>
+<div id="app" hidden>
+<div class="card"><div id="chat"></div>
+<form id="f"><textarea name="text" rows="2" maxlength="1000" required placeholder="Write a message" aria-label="Message"></textarea><button class="btn">Send message</button></form></div>
+<div class="card" id="members" hidden><h3>RCL members</h3>
+<div id="ml"></div></div>
+</div>
+</main>
+<script src="app.js"></script><script>
+const u=session();
+if(!u)location.href='index.html';
+else{$('#who').textContent=u.name||'';if(u.role==='admin')$('#home').href='lecturer.html'}
+let admin=false,last='';
+const fail=e=>{$('#err').textContent=e.message};
+
+async function load(){
+ try{
+  const d=await api('/rcl/messages');
+  admin=d.admin;$('#app').hidden=false;$('#err').textContent='';
+  const now=JSON.stringify(d.messages);
+  if(now===last)return;
+  last=now;
+  const c=$('#chat'),atEnd=c.scrollHeight-c.scrollTop-c.clientHeight<60;
+  c.innerHTML=d.messages.map(m=>`<div class="msg${m.mine?' mine':''}"><small><b>${esc(m.name)}</b> ${m.role==='admin'?'(Admin)':esc([m.grade&&'Grade '+m.grade,m.school].filter(Boolean).join(', '))} · ${fmt(m.at)}</small><p>${esc(m.text)}</p>${admin?`<button class="btn sm ghost" data-del="${esc(m.id)}">Delete</button>`:''}</div>`).join('')||'<p class="m">No messages yet. Write the first one.</p>';
+  if(atEnd)c.scrollTop=c.scrollHeight;
+ }catch(e){fail(e)}
+}
+
+async function members(){
+ const d=await api('/rcl/members');
+ $('#ml').innerHTML=d.members.map(m=>`<p>${esc(m.name)}, Grade ${esc(m.grade||'—')}, ${esc(m.school||'—')} (${esc(m.studentNumber||'—')}) ${m.member?'':`<b>Waiting for approval</b> <button class="btn sm" data-ok="${esc(m.id)}">Approve</button> `}<button class="btn sm ghost" data-rm="${esc(m.id)}">${m.member?'Remove':'Decline'}</button></p>`).join('')||'<p class="m">No members or requests yet.</p>';
+}
+
+$('#f').onsubmit=async e=>{
+ e.preventDefault();
+ const t=e.target.elements.text,b=e.target.querySelector('button');
+ b.disabled=true;
+ try{await api('/rcl/messages',{method:'POST',body:JSON.stringify({text:t.value})});t.value='';await load();$('#chat').scrollTop=$('#chat').scrollHeight}
+ catch(x){alert(x.message)}
+ b.disabled=false;
+};
+
+document.addEventListener('click',async e=>{
+ const d=e.target.dataset;
+ try{
+  if(d.del&&confirm('Delete this message?')){await api('/rcl/messages/'+d.del,{method:'DELETE'});await load()}
+  if(d.ok){await api('/rcl/members/'+d.ok,{method:'POST'});await members()}
+  if(d.rm&&confirm('Remove or decline this learner?')){await api('/rcl/members/'+d.rm,{method:'DELETE'});await members()}
+ }catch(x){alert(x.message)}
+});
+
+if(u)load().then(()=>{
+ if(admin){$('#members').hidden=false;members().catch(fail)}
+ setInterval(load,10000);
+});
+</script></body></html>
