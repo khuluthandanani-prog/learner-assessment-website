@@ -1,6 +1,8 @@
 // RCL square: one shared message board for RCL members and admins.
 module.exports = ({ app, pool, id }) => {
-  const ready = pool.query(`
+  // Tables are prepared on the first request, after the main tables exist
+  let p = null;
+  const ready = () => p || (p = pool.query(`
     ALTER TABLE rise_users ADD COLUMN IF NOT EXISTS is_rcl BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE rise_users ADD COLUMN IF NOT EXISTS rcl_requested BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE TABLE IF NOT EXISTS rise_rcl_messages(
@@ -8,13 +10,12 @@ module.exports = ({ app, pool, id }) => {
       user_id TEXT NOT NULL REFERENCES rise_users(id) ON DELETE CASCADE,
       text TEXT NOT NULL,
       at TIMESTAMPTZ DEFAULT NOW()
-    );`);
-  ready.catch(e => console.error('rcl:', e.message));
+    );`).catch(e => { p = null; throw e; }));
 
   // route(adminOnly, handler): only approved admins, or approved learners appointed to the RCL
   const route = (adminOnly, fn) => async (req, res) => {
     try {
-      await ready;
+      await ready();
       const r = await pool.query(
         "SELECT id,role,is_rcl FROM rise_users WHERE id=$1 AND status='approved'",
         [String(req.headers['x-admin-id'] || '')]);
@@ -33,7 +34,7 @@ module.exports = ({ app, pool, id }) => {
   // A learner's own RCL status, and the request to join. Parents and staff are refused.
   const learner = fn => async (req, res) => {
     try {
-      await ready;
+      await ready();
       const r = await pool.query(
         "SELECT id,is_rcl,rcl_requested FROM rise_users WHERE id=$1 AND role='learner' AND status='approved'",
         [String(req.headers['x-admin-id'] || '')]);
