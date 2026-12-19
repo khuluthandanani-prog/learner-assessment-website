@@ -5,6 +5,7 @@ const bcrypt = require('bcryptjs');
 module.exports = ({ app, pool, id }) => {
   let p = null;
   const ready = () => p || (p = pool.query(`
+    ALTER TABLE rise_users ADD COLUMN IF NOT EXISTS is_rcl BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE TABLE IF NOT EXISTS rise_rcl_msgs(
       id TEXT PRIMARY KEY, channel TEXT NOT NULL, thread_user TEXT,
       user_id TEXT NOT NULL REFERENCES rise_users(id) ON DELETE CASCADE,
@@ -14,10 +15,10 @@ module.exports = ({ app, pool, id }) => {
 
   // Who is asking: kind = rcl | staff (admin, lecturer, tutor) | learner | parent. secret = the secret admin.
   async function who(req) {
-    const r = await pool.query("SELECT id,name,role FROM rise_users WHERE id=$1 AND status='approved'", [String(req.headers['x-admin-id'] || '')]);
+    const r = await pool.query("SELECT id,name,role,is_rcl FROM rise_users WHERE id=$1 AND status='approved'", [String(req.headers['x-admin-id'] || '')]);
     const u = r.rows[0];
     if (!u) return null;
-    const kind = u.role === 'rcl' ? 'rcl' : ['admin', 'lecturer', 'tutor'].includes(u.role) ? 'staff' : ['learner', 'parent'].includes(u.role) ? u.role : null;
+    const kind = u.role === 'rcl' || (u.role === 'learner' && u.is_rcl) ? 'rcl' : ['admin', 'lecturer', 'tutor'].includes(u.role) ? 'staff' : ['learner', 'parent'].includes(u.role) ? u.role : null;
     if (!kind) return null;
     let secret = false;
     if (u.role === 'admin') {
@@ -116,28 +117,28 @@ module.exports = ({ app, pool, id }) => {
     res.json({ ok: true });
   }));
 
-  // RCL registration, like lecturers: an access code (RCL_CODE in Render > Environment), approved at once.
+  // RCL registration: an EXISTING learner (own student number and password) plus the access code (RCL_CODE in Render > Environment).
   const tries = new Map();
   app.post('/api/auth/register', async (req, res, next) => {
     if (!req.body || req.body.role !== 'rcl') return next();
     try {
       await ready();
-      const t = tries.get(req.ip);
-      if (t && Date.now() - t.t < 3600000 && t.n >= 10) return res.status(429).json({ error: 'Too many attempts. Try again later.' });
-      const name = String(req.body.name || '').trim().slice(0, 120), email = String(req.body.email || '').trim().toLowerCase();
-      const pass = String(req.body.password || ''), a = Buffer.from(String(req.body.code || '')), b = Buffer.from(process.env.RCL_CODE || '');
+      const t = tries.get(req.ip), fresh = !!t && Date.now() - t.t < 3600000;
+      if (fresh && t.n >= 10) return res.status(429).json({ error: 'Too many attempts. Try again later.' });
       if (!process.env.RCL_CODE) return res.status(403).json({ error: 'RCL registration is not set up yet.' });
-      if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || pass.length < 6)
-        return res.status(400).json({ error: 'Name, email and password (6+ characters) are required.' });
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-        tries.set(req.ip, { n: t && Date.now() - t.t < 3600000 ? t.n + 1 : 1, t: t && Date.now() - t.t < 3600000 ? t.t : Date.now() });
-        return res.status(403).json({ error: 'Invalid RCL registration code.' });
+      const sn = String(req.body.studentNumber || '').replace(/\D/g, '');
+      const a = Buffer.from(String(req.body.code || '')), b = Buffer.from(process.env.RCL_CODE);
+      const r = sn.length === 10
+        ? await pool.query("SELECT id,password_hash FROM rise_users WHERE role='learner' AND status='approved' AND student_number=$1", [sn])
+        : { rowCount: 0, rows: [] };
+      const ok = a.length === b.length && crypto.timingSafeEqual(a, b) && r.rowCount &&
+        await bcrypt.compare(String(req.body.password || ''), r.rows[0].password_hash);
+      if (!ok) {
+        tries.set(req.ip, { n: fresh ? t.n + 1 : 1, t: fresh ? t.t : Date.now() });
+        return res.status(403).json({ error: 'The student number, password or RCL access code is wrong.' });
       }
-      if ((await pool.query('SELECT 1 FROM rise_users WHERE email=$1', [email])).rowCount)
-        return res.status(409).json({ error: 'Email already registered.' });
-      await pool.query("INSERT INTO rise_users(id,name,email,password_hash,role,status) VALUES($1,$2,$3,$4,'rcl','approved')",
-        [id(), name, email, await bcrypt.hash(pass, 12)]);
-      res.json({ ok: true, role: 'rcl', status: 'approved' });
+      await pool.query('UPDATE rise_users SET is_rcl=TRUE WHERE id=$1', [r.rows[0].id]);
+      res.json({ ok: true, role: 'learner', status: 'approved' });
     } catch (e) {
       console.error('rcl register:', e.message);
       res.status(500).json({ error: 'Something went wrong. Try again.' });
