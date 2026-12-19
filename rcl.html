@@ -9,11 +9,13 @@
 </style></head><body>
 <header class="top"><div class="brand"><span class="logo"></span><div>RISE COLLECTIVE<small>RCL</small></div></div><div>👤 <span id="who"></span> <button class="btn sm" onclick="logout()">Logout</button></div></header><main>
 <a class="back" id="home" href="learner.html">← Home</a><h2>RCL</h2>
+<p id="school" class="m"></p>
 <p id="err" role="alert"></p><div class="tabs2" id="tabs"></div>
 <p class="m" id="intro"></p>
-<div id="people" class="card" hidden><label for="q">Find a learner or parent (name or student number)</label><input id="q" autocomplete="off"><div id="found"></div><h3>Conversations</h3><div id="threads"></div></div>
+<div id="people" class="card" hidden><label for="q">Find a learner or parent of your school (name or student number)</label><input id="q" autocomplete="off"><div id="found"></div><h3>Conversations</h3><div id="threads"></div></div>
 <div class="card" id="view" hidden><h3 id="title"></h3><div id="chat"></div>
-<form id="f" hidden><textarea name="text" rows="2" maxlength="2000" placeholder="Write a message" aria-label="Message"></textarea>
+<form id="f" hidden><div id="schBox" hidden><label for="sch">School</label><select id="sch"></select></div>
+<textarea name="text" rows="2" maxlength="2000" placeholder="Write a message" aria-label="Message"></textarea>
 <label for="doc">Attach a document (optional, max 1.5MB)</label><input id="doc" type="file"><button class="btn">Send</button></form></div>
 </main>
 <script src="app.js"></script><script>
@@ -32,7 +34,12 @@ function tabs(){
 }
 function pick(t){tab=t;peer=null;last='';$('#tabs').innerHTML=tabs().map(x=>`<button class="btn sm${x===tab?' on':' ghost'}" data-tab="${x}">${TITLES[x]}</button>`).join('');
  $('#people').hidden=tab!=='inbox';$('#view').hidden=tab==='inbox';
- $('#intro').textContent={staff:'Admins, lecturers and tutors send their communications to the RCL here.',announce:me.kind==='rcl'?'Announcements go to every learner and parent.':'',inbox:me.kind==='rcl'?'Only RCL members can write to learners and parents. The secret admin can read every conversation.':'You are reading these conversations as the secret admin.',mine:'Send a message, question or complaint to the RCL. Only RCL members and the secret admin can read it.'}[tab];
+ const none=me.rclCount===0?' Your school has no RCL member yet, so nobody can read it at the moment.':'';
+ $('#intro').textContent={
+  staff:me.kind==='rcl'?'Messages from the tutors who teach at your school and from the admins. What you write here is read by those tutors and the admins.':'Send your communications to the RCL of a school. Choose the school below. Tutors can write only to the schools they teach at.',
+  announce:me.kind==='rcl'?'Announcements go to every learner and parent of your school.':'Announcements from the RCL of your school.',
+  inbox:me.kind==='rcl'?'You can write only to the learners and parents of your school. The secret admin can read every conversation.':'You are reading these conversations as the secret admin.',
+  mine:'Send a message, question or complaint to the RCL of your school. Only your school’s RCL members and the secret admin can read it.'+none}[tab];
  load();if(tab==='inbox')threads();
 }
 const writable=()=>tab==='staff'?['rcl','staff'].includes(me.kind):tab==='announce'?me.kind==='rcl':tab==='mine'||(tab==='inbox'&&me.kind==='rcl'&&!!peer);
@@ -41,12 +48,13 @@ const url=()=>tab==='mine'?'/rcl/thread':tab==='inbox'?(peer?'/rcl/thread?user='
 async function load(){
  $('#title').textContent=tab==='inbox'?(peer?'Conversation with '+peer.name+' ('+NAMES[peer.role]+')':''):TITLES[tab];
  $('#f').hidden=!writable();
+ $('#schBox').hidden=!(tab==='staff'&&me.kind==='staff');
  const x=url();if(!x){$('#view').hidden=true;return}$('#view').hidden=false;
  try{
   const d=await api(x),s=JSON.stringify(d.messages);$('#err').textContent='';
   if(s===last)return;last=s;
   const c=$('#chat'),end=c.scrollHeight-c.scrollTop-c.clientHeight<60;
-  c.innerHTML=d.messages.map(m=>`<div class="msg${m.mine?' mine':''}"><small><b>${esc(m.name)}</b> (${NAMES[m.role]||esc(m.role)}) · ${fmt(m.at)}</small>${m.text?`<p>${esc(m.text)}</p>`:''}${m.fileName?`<button class="btn sm ghost" data-f="${esc(m.id)}">⬇ ${esc(m.fileName)}</button>`:''}${me.secret?` <button class="btn sm ghost" data-del="${esc(m.id)}">Delete</button>`:''}</div>`).join('')||'<p class="m">No messages yet.</p>';
+  c.innerHTML=d.messages.map(m=>`<div class="msg${m.mine?' mine':''}"><small><b>${esc(m.name)}</b> (${NAMES[m.role]||esc(m.role)})${tab==='staff'||tab==='announce'?' · '+(m.school?esc(m.school):'All schools'):''} · ${fmt(m.at)}</small>${m.text?`<p>${esc(m.text)}</p>`:''}${m.fileName?`<button class="btn sm ghost" data-f="${esc(m.id)}">⬇ ${esc(m.fileName)}</button>`:''}${me.secret?` <button class="btn sm ghost" data-del="${esc(m.id)}">Delete</button>`:''}</div>`).join('')||'<p class="m">No messages yet.</p>';
   if(end)c.scrollTop=c.scrollHeight;
  }catch(e){fail(e)}
 }
@@ -55,7 +63,7 @@ async function threads(){
 }
 let qt;$('#q').oninput=e=>{clearTimeout(qt);qt=setTimeout(async()=>{
  const v=e.target.value.trim();if(v.length<2||me.kind!=='rcl'){$('#found').innerHTML='';return}
- try{const d=await api('/rcl/people?q='+encodeURIComponent(v));$('#found').innerHTML=d.people.map(p=>`<p><button class="btn sm" data-peer='${esc(JSON.stringify({id:p.id,name:p.name,role:p.role}))}'>${esc(p.name)} (${NAMES[p.role]})</button> ${esc(p.sn||'')}</p>`).join('')||'<p class="m">Nobody found.</p>'}catch(x){fail(x)}
+ try{const d=await api('/rcl/people?q='+encodeURIComponent(v));$('#found').innerHTML=d.people.map(p=>`<p><button class="btn sm" data-peer='${esc(JSON.stringify({id:p.id,name:p.name,role:p.role}))}'>${esc(p.name)} (${NAMES[p.role]})</button> ${esc(p.sn||'')}</p>`).join('')||'<p class="m">Nobody found at your school.</p>'}catch(x){fail(x)}
 },300)};
 
 $('#f').onsubmit=async e=>{
@@ -64,6 +72,7 @@ $('#f').onsubmit=async e=>{
  try{
   const file=await readFile(fi.files[0]);
   const body=tab==='mine'?{}:tab==='inbox'?{user:peer.id}:{channel:tab};
+  if(tab==='staff'&&me.kind==='staff')body.school=$('#sch').value;
   await api(tab==='mine'||tab==='inbox'?'/rcl/thread':'/rcl/feed',{method:'POST',body:JSON.stringify({...body,text:t.value,file})});
   t.value='';fi.value='';last='';await load();$('#chat').scrollTop=$('#chat').scrollHeight;if(tab==='inbox')threads();
  }catch(x){alert(x.message||x)}
@@ -81,6 +90,12 @@ document.addEventListener('click',async e=>{
 (async()=>{try{
  me=await api('/rcl/me');$('#who').textContent=me.name||u.name||'';
  $('#home').href=u.role==='rcl'?'rcl.html':me.kind==='staff'?'lecturer.html':'learner.html';
+ if(me.kind==='rcl')$('#school').textContent='✔ You are registered as the RCL member for '+(me.school||'(school not on file)')+'.';
+ else if(['learner','parent'].includes(me.kind)&&me.school)$('#school').textContent='School: '+me.school;
+ if(me.kind==='staff'){
+  const s=await api('/rcl/schools');
+  $('#sch').innerHTML=(s.all?'<option value="">All schools</option>':'')+s.schools.map(x=>`<option>${esc(x)}</option>`).join('');
+ }
  pick(tabs()[0]);setInterval(()=>{load();if(tab==='inbox')threads()},10000);
 }catch(e){fail(e)}})();
 </script></body></html>
