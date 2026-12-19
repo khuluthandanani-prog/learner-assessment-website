@@ -1,28 +1,38 @@
-// RCL square: admins and members open the board; other learners can register.
+// Added to app.js by secure.js: login check, RCL redirect, RCL option on the register form, RCL square on home pages.
 (async () => {
   const u = session();
-  if (!u || u.parent || u.isParent || !['admin', 'learner'].includes(u.role)) return;
+  if (!u) { fetch('/api/auth/logout', { method: 'POST' }); }
+  else if ((await fetch('/api/auth/check')).status === 401) return logout();
+
+  // The register form gets an RCL option (access code, like lecturers)
+  const sel = document.getElementById('roleSel');
+  if (sel && !sel.querySelector('[value=rcl]')) {
+    sel.insertBefore(new Option('RCL member', 'rcl'), (sel.querySelector('[value=tutor]') || {}).nextSibling || null);
+    sel.addEventListener('change', () => setTimeout(() => {
+      if (sel.value !== 'rcl') return;
+      document.getElementById('regBtn').textContent = 'Create RCL account';
+      document.getElementById('regNote').textContent = 'RCL members register with the access code from the administrator.';
+      document.getElementById('codeLbl').textContent = 'RCL access code';
+      document.querySelector('[name=code]').required = true;
+    }, 0));
+    const say = window.alert;
+    window.alert = m => say(sel.value === 'rcl' && /^Account created/.test(m) ? 'RCL account created. Log in with your email and password.' : m);
+  }
+  if (!u) return;
+
+  // RCL members only use the RCL page
+  if (u.role === 'rcl') {
+    if (!/rcl\.html$/.test(location.pathname)) { guard = () => session(); location.replace('rcl.html'); }
+    return;
+  }
+  if (!/(lecturer|learner)(\.html)?$/.test(location.pathname) || document.getElementById('rclBox')) return;
+  const staff = ['admin', 'lecturer', 'tutor'].includes(u.role);
   const box = document.createElement('div');
+  box.id = 'rclBox';
   box.className = 'card';
   box.style.maxWidth = '300px';
-  const open = note => box.innerHTML = '<h3>💬 RCL</h3><p>' + note + '</p><a class="btn sm" href="rcl.html">Open messages</a>';
-  try {
-    if (u.role === 'admin') {
-      const n = (await api('/rcl/members')).members.filter(m => !m.member).length;
-      open(n ? n + ' waiting for approval' : 'Messages and members');
-    } else {
-      const { status } = await api('/rcl/status');
-      const waiting = '<h3>💬 RCL</h3><p>Your request is waiting for admin approval.</p>';
-      if (status === 'member') open('Messages with the admins');
-      else if (status === 'pending') box.innerHTML = waiting;
-      else {
-        box.innerHTML = '<h3>💬 RCL</h3><p>Are you on your school’s RCL?</p><button class="btn sm">Register as RCL</button>';
-        box.querySelector('button').onclick = async () => {
-          try { await api('/rcl/register', { method: 'POST' }); box.innerHTML = waiting; }
-          catch (e) { alert(e.message); }
-        };
-      }
-    }
-    document.querySelector('main').prepend(box);
-  } catch (e) { console.error(e); }
+  box.innerHTML = '<h3>💬 RCL</h3><p>' + (staff ? 'Send communications to the RCL' : 'Announcements, and messages to the RCL') +
+    '</p><a class="btn sm" href="rcl.html">Open</a>' +
+    (u.role === 'admin' ? ' <a class="btn sm" href="tutor-schools.html">Tutor schools</a>' : '');
+  (document.getElementById('home')?.tagName === 'DIV' ? document.getElementById('home') : document.querySelector('main')).append(box);
 })();
