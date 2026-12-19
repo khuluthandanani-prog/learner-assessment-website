@@ -80,7 +80,7 @@ document.addEventListener('click',async e=>{
 });
 (async()=>{try{
  me=await api('/rcl/me');$('#who').textContent=me.name||u.name||'';
- $('#home').href=me.kind==='rcl'?'rcl.html':me.kind==='staff'?'lecturer.html':'learner.html';
+ $('#home').href=u.role==='rcl'?'rcl.html':me.kind==='staff'?'lecturer.html':'learner.html';
  pick(tabs()[0]);setInterval(()=>{load();if(tab==='inbox')threads()},10000);
 }catch(e){fail(e)}})();
 </script></body></html>
