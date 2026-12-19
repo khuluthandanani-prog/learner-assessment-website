@@ -1,68 +1,86 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RCL | RISE COLLECTIVE</title><link rel="stylesheet" href="style.css">
 <style>
-#chat{height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+#chat{height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .msg{max-width:85%;align-self:flex-start;background:#eef0f6;color:#111;border-radius:12px;padding:8px 12px;overflow-wrap:anywhere}
 .msg.mine{align-self:flex-end;background:#dbe6ff}
-.msg small{display:block;color:#555}
-.msg p{margin:4px 0 0;white-space:pre-wrap}
+.msg small{display:block;color:#555}.msg p{margin:4px 0 0;white-space:pre-wrap}
 #f textarea{width:100%;box-sizing:border-box}
+.tabs2 button{margin:0 6px 6px 0}.tabs2 .on{outline:3px solid #c9a227}
 </style></head><body>
 <header class="top"><div class="brand"><span class="logo"></span><div>RISE COLLECTIVE<small>RCL</small></div></div><div>👤 <span id="who"></span> <button class="btn sm" onclick="logout()">Logout</button></div></header><main>
-<a class="back" id="home" href="learner.html">← Home</a><h2>RCL messages</h2>
-<p class="m">Everyone in the RCL and all admins can read what is written here.</p>
-<p id="err" role="alert"></p>
-<div id="app" hidden>
-<div class="card"><div id="chat"></div>
-<form id="f"><textarea name="text" rows="2" maxlength="1000" required placeholder="Write a message" aria-label="Message"></textarea><button class="btn">Send message</button></form></div>
-<div class="card" id="members" hidden><h3>RCL members</h3>
-<div id="ml"></div></div>
-</div>
+<a class="back" id="home" href="learner.html">← Home</a><h2>RCL</h2>
+<p id="err" role="alert"></p><div class="tabs2" id="tabs"></div>
+<p class="m" id="intro"></p>
+<div id="people" class="card" hidden><label for="q">Find a learner or parent (name or student number)</label><input id="q" autocomplete="off"><div id="found"></div><h3>Conversations</h3><div id="threads"></div></div>
+<div class="card" id="view" hidden><h3 id="title"></h3><div id="chat"></div>
+<form id="f" hidden><textarea name="text" rows="2" maxlength="2000" placeholder="Write a message" aria-label="Message"></textarea>
+<label for="doc">Attach a document (optional, max 1.5MB)</label><input id="doc" type="file"><button class="btn">Send</button></form></div>
 </main>
 <script src="app.js"></script><script>
-const u=session();
-if(!u)location.href='index.html';
-else{$('#who').textContent=u.name||'';if(u.role==='admin')$('#home').href='lecturer.html'}
-let admin=false,last='';
+const u=session();if(!u)location.href='index.html';
+const NAMES={rcl:'RCL',admin:'Admin',lecturer:'Lecturer',tutor:'Tutor',parent:'Parent',learner:'Learner'};
+const TITLES={staff:'Messages between staff and the RCL',announce:'Announcements from the RCL',inbox:'Learners and parents',mine:'Message the RCL'};
+let me={},tab='',peer=null,last='';
 const fail=e=>{$('#err').textContent=e.message};
 
+function tabs(){
+ const k=me.kind,t=[];
+ if(k==='rcl')t.push('staff','announce','inbox');
+ else if(k==='staff'){t.push('staff');if(me.secret)t.push('announce','inbox')}
+ else t.push('announce','mine');
+ return t;
+}
+function pick(t){tab=t;peer=null;last='';$('#tabs').innerHTML=tabs().map(x=>`<button class="btn sm${x===tab?' on':' ghost'}" data-tab="${x}">${TITLES[x]}</button>`).join('');
+ $('#people').hidden=tab!=='inbox';$('#view').hidden=tab==='inbox';
+ $('#intro').textContent={staff:'Admins, lecturers and tutors send their communications to the RCL here.',announce:me.kind==='rcl'?'Announcements go to every learner and parent.':'',inbox:me.kind==='rcl'?'Only RCL members can write to learners and parents. The secret admin can read every conversation.':'You are reading these conversations as the secret admin.',mine:'Send a message, question or complaint to the RCL. Only RCL members and the secret admin can read it.'}[tab];
+ load();if(tab==='inbox')threads();
+}
+const writable=()=>tab==='staff'?['rcl','staff'].includes(me.kind):tab==='announce'?me.kind==='rcl':tab==='mine'||(tab==='inbox'&&me.kind==='rcl'&&!!peer);
+const url=()=>tab==='mine'?'/rcl/thread':tab==='inbox'?(peer?'/rcl/thread?user='+encodeURIComponent(peer.id):null):'/rcl/feed?channel='+tab;
+
 async function load(){
+ $('#title').textContent=tab==='inbox'?(peer?'Conversation with '+peer.name+' ('+NAMES[peer.role]+')':''):TITLES[tab];
+ $('#f').hidden=!writable();
+ const x=url();if(!x){$('#view').hidden=true;return}$('#view').hidden=false;
  try{
-  const d=await api('/rcl/messages');
-  admin=d.admin;$('#app').hidden=false;$('#err').textContent='';
-  const now=JSON.stringify(d.messages);
-  if(now===last)return;
-  last=now;
-  const c=$('#chat'),atEnd=c.scrollHeight-c.scrollTop-c.clientHeight<60;
-  c.innerHTML=d.messages.map(m=>`<div class="msg${m.mine?' mine':''}"><small><b>${esc(m.name)}</b> ${m.role==='admin'?'(Admin)':esc([m.grade&&'Grade '+m.grade,m.school].filter(Boolean).join(', '))} · ${fmt(m.at)}</small><p>${esc(m.text)}</p>${admin?`<button class="btn sm ghost" data-del="${esc(m.id)}">Delete</button>`:''}</div>`).join('')||'<p class="m">No messages yet. Write the first one.</p>';
-  if(atEnd)c.scrollTop=c.scrollHeight;
+  const d=await api(x),s=JSON.stringify(d.messages);$('#err').textContent='';
+  if(s===last)return;last=s;
+  const c=$('#chat'),end=c.scrollHeight-c.scrollTop-c.clientHeight<60;
+  c.innerHTML=d.messages.map(m=>`<div class="msg${m.mine?' mine':''}"><small><b>${esc(m.name)}</b> (${NAMES[m.role]||esc(m.role)}) · ${fmt(m.at)}</small>${m.text?`<p>${esc(m.text)}</p>`:''}${m.fileName?`<button class="btn sm ghost" data-f="${esc(m.id)}">⬇ ${esc(m.fileName)}</button>`:''}${me.secret?` <button class="btn sm ghost" data-del="${esc(m.id)}">Delete</button>`:''}</div>`).join('')||'<p class="m">No messages yet.</p>';
+  if(end)c.scrollTop=c.scrollHeight;
  }catch(e){fail(e)}
 }
-
-async function members(){
- const d=await api('/rcl/members');
- $('#ml').innerHTML=d.members.map(m=>`<p>${esc(m.name)}, Grade ${esc(m.grade||'—')}, ${esc(m.school||'—')} (${esc(m.studentNumber||'—')}) ${m.member?'':`<b>Waiting for approval</b> <button class="btn sm" data-ok="${esc(m.id)}">Approve</button> `}<button class="btn sm ghost" data-rm="${esc(m.id)}">${m.member?'Remove':'Decline'}</button></p>`).join('')||'<p class="m">No members or requests yet.</p>';
+async function threads(){
+ try{const d=await api('/rcl/threads');$('#threads').innerHTML=d.threads.map(t=>`<p><button class="btn sm ghost" data-peer='${esc(JSON.stringify({id:t.id,name:t.name,role:t.role}))}'>${esc(t.name)} (${NAMES[t.role]})</button> ${t.n} message${t.n===1?'':'s'} · ${fmt(t.last)}</p>`).join('')||'<p class="m">No conversations yet.</p>'}catch(e){fail(e)}
 }
+let qt;$('#q').oninput=e=>{clearTimeout(qt);qt=setTimeout(async()=>{
+ const v=e.target.value.trim();if(v.length<2||me.kind!=='rcl'){$('#found').innerHTML='';return}
+ try{const d=await api('/rcl/people?q='+encodeURIComponent(v));$('#found').innerHTML=d.people.map(p=>`<p><button class="btn sm" data-peer='${esc(JSON.stringify({id:p.id,name:p.name,role:p.role}))}'>${esc(p.name)} (${NAMES[p.role]})</button> ${esc(p.sn||'')}</p>`).join('')||'<p class="m">Nobody found.</p>'}catch(x){fail(x)}
+},300)};
 
 $('#f').onsubmit=async e=>{
- e.preventDefault();
- const t=e.target.elements.text,b=e.target.querySelector('button');
+ e.preventDefault();const t=e.target.elements.text,b=e.target.querySelector('button'),fi=$('#doc');
  b.disabled=true;
- try{await api('/rcl/messages',{method:'POST',body:JSON.stringify({text:t.value})});t.value='';await load();$('#chat').scrollTop=$('#chat').scrollHeight}
- catch(x){alert(x.message)}
+ try{
+  const file=await readFile(fi.files[0]);
+  const body=tab==='mine'?{}:tab==='inbox'?{user:peer.id}:{channel:tab};
+  await api(tab==='mine'||tab==='inbox'?'/rcl/thread':'/rcl/feed',{method:'POST',body:JSON.stringify({...body,text:t.value,file})});
+  t.value='';fi.value='';last='';await load();$('#chat').scrollTop=$('#chat').scrollHeight;if(tab==='inbox')threads();
+ }catch(x){alert(x.message||x)}
  b.disabled=false;
 };
-
 document.addEventListener('click',async e=>{
  const d=e.target.dataset;
  try{
-  if(d.del&&confirm('Delete this message?')){await api('/rcl/messages/'+d.del,{method:'DELETE'});await load()}
-  if(d.ok){await api('/rcl/members/'+d.ok,{method:'POST'});await members()}
-  if(d.rm&&confirm('Remove or decline this learner?')){await api('/rcl/members/'+d.rm,{method:'DELETE'});await members()}
+  if(d.tab)pick(d.tab);
+  if(d.peer){peer=JSON.parse(d.peer);last='';$('#found').innerHTML='';await load();$('#chat').scrollTop=$('#chat').scrollHeight}
+  if(d.f){const f=await api('/rcl/file/'+d.f),a=document.createElement('a');a.href=f.data;a.download=f.name;a.click()}
+  if(d.del&&confirm('Delete this message?')){await api('/rcl/messages/'+d.del,{method:'DELETE'});last='';load()}
  }catch(x){alert(x.message)}
 });
-
-if(u)load().then(()=>{
- if(admin){$('#members').hidden=false;members().catch(fail)}
- setInterval(load,10000);
-});
+(async()=>{try{
+ me=await api('/rcl/me');$('#who').textContent=me.name||u.name||'';
+ $('#home').href=me.kind==='rcl'?'rcl.html':me.kind==='staff'?'lecturer.html':'learner.html';
+ pick(tabs()[0]);setInterval(()=>{load();if(tab==='inbox')threads()},10000);
+}catch(e){fail(e)}})();
 </script></body></html>
